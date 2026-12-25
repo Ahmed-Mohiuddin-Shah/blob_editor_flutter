@@ -1,3 +1,7 @@
+## 0.2.1
+
+- Demo recordings in the README and on pub.dev. No code changes.
+
 ## 0.2.0
 
 Fixed

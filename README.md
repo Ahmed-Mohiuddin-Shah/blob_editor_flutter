@@ -4,6 +4,12 @@ Sticker and meme editor for images, GIFs and videos, plus a print sheet layout e
 
 Designs are saved as JSON (**BLOB Composition v2**, a 1024 × 1024 canvas) that the npm package [`blob-editor`](https://www.npmjs.com/package/blob-editor) also reads and writes, so a sticker made in your app can be edited on your website.
 
+| Cut out | Text and background | Trim |
+|:---:|:---:|:---:|
+| ![Tapping around a character to cut it out, then adding a white sticker border](https://raw.githubusercontent.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter/068bdbd4366e835a88d2b40dab63c862a379b7de/doc/cutout.gif) | ![Adding text, changing its size and colour, then picking a background colour](https://raw.githubusercontent.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter/068bdbd4366e835a88d2b40dab63c862a379b7de/doc/text.gif) | ![Playing a GIF, then choosing where it starts and ends](https://raw.githubusercontent.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter/068bdbd4366e835a88d2b40dab63c862a379b7de/doc/trim.gif) |
+
+Recorded on an Android phone in BLOB, a sticker app built with this package.
+
 | Platform | Support |
 |----------|---------|
 | Android | API 21 and later |

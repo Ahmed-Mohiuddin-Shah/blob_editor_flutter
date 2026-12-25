@@ -4,7 +4,7 @@
 #
 Pod::Spec.new do |s|
   s.name             = 'blob_editor'
-  s.version          = '0.2.0'
+  s.version          = '0.2.1'
   s.summary          = 'Video frames for the blob_editor Flutter package.'
   s.description      = <<-DESC
 Reads video size, length and single frames for the blob_editor Flutter package.

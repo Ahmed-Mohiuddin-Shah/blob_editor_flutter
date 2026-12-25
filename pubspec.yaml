@@ -1,9 +1,17 @@
 name: blob_editor
 description: Sticker and meme editor for images, GIFs and videos, plus a print sheet layout editor. Shares its document format with the blob-editor npm package.
-version: 0.2.0
+version: 0.2.1
 homepage: https://github.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter
 repository: https://github.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter
 issue_tracker: https://github.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter/issues
+
+screenshots:
+  - description: Cutting out a character and adding a white sticker border.
+    path: doc/cutout.gif
+  - description: Adding text and choosing a background colour.
+    path: doc/text.gif
+  - description: Trimming a GIF on the timeline.
+    path: doc/trim.gif
 
 environment:
   sdk: ^3.13.4
