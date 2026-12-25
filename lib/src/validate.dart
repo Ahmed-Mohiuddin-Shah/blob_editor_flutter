@@ -11,14 +11,29 @@ final _hex = RegExp(r'^#[0-9a-fA-F]{6}$');
 
 bool _isBackground(String v) => v == 'transparent' || _hex.hasMatch(v);
 
-CompositionDocument validateDocument(Map<String, dynamic> raw) {
+/// Throws [DocumentValidationException] for anything that is not a usable composition.
+CompositionDocument validateDocument(
+  Map<String, dynamic> raw, {
+  int maxDurationMs = maxDurationMs,
+}) {
+  try {
+    return _validate(raw, maxDurationMs);
+  } on DocumentValidationException {
+    rethrow;
+  } catch (e) {
+    // Wrong types and missing keys surface as casts inside fromJson.
+    throw DocumentValidationException('document is malformed: $e');
+  }
+}
+
+CompositionDocument _validate(Map<String, dynamic> raw, int maxMs) {
   final version = raw['version'];
   if (version != documentVersion && version != 1) {
     throw DocumentValidationException(
       'unsupported version (expected $documentVersion or 1)',
     );
   }
-  final canvas = raw['canvas'] as Map<String, dynamic>?;
+  final canvas = raw['canvas'] as Map?;
   if (canvas == null ||
       canvas['width'] != canvasSize ||
       canvas['height'] != canvasSize) {
@@ -41,7 +56,10 @@ CompositionDocument validateDocument(Map<String, dynamic> raw) {
   if (ids.length != doc.objects.length) {
     throw DocumentValidationException('object ids must be unique');
   }
-  if (doc.durationMs < 0 || doc.durationMs > maxDurationMs) {
+  if (doc.fps <= 0) {
+    throw DocumentValidationException('fps invalid');
+  }
+  if (doc.durationMs < 0 || doc.durationMs > maxMs) {
     throw DocumentValidationException('duration_ms invalid');
   }
 
@@ -65,6 +83,10 @@ CompositionDocument validateDocument(Map<String, dynamic> raw) {
   }
 
   for (final m in medias) {
+    final c = m.crop;
+    if (c != null && (c.width <= 0 || c.height <= 0)) {
+      throw DocumentValidationException('crop invalid (${m.id})');
+    }
     if (m.kind != MediaKind.image) {
       if (m.maskAssetId != null) {
         throw DocumentValidationException(

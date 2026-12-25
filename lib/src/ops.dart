@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'document.dart';
 import 'fonts.dart';
 
@@ -23,6 +25,7 @@ CompositionDocument createFromSource(
   MediaKind kind = MediaKind.image,
   double? durationMs,
   double? fps,
+  int maxDurationMs = maxDurationMs,
 }) {
   final bg = kind == MediaKind.video && background == 'transparent'
       ? '#000000'
@@ -55,7 +58,7 @@ CompositionDocument createFromSource(
     objects: [media],
     durationMs: dur,
     fps: fps ?? (kind == MediaKind.video ? defaultFpsVideo : defaultFpsGif),
-    audio: kind == MediaKind.video ? const AudioTrack(muteSource: true) : null,
+    audio: kind == MediaKind.video ? const AudioTrack(muteSource: false) : null,
   );
 }
 
@@ -104,7 +107,7 @@ CompositionDocument updateCrop(
 ) {
   return _mapObject(doc, id, (o) {
     if (o is! MediaObject) throw StateError('crop only on media');
-    return o.copyWith(crop: crop);
+    return o.copyWith(crop: crop, clearCrop: crop == null);
   });
 }
 
@@ -176,7 +179,10 @@ CompositionDocument setKeep(
   });
 }
 
-CompositionDocument syncDurationFromPrimary(CompositionDocument doc) {
+CompositionDocument syncDurationFromPrimary(
+  CompositionDocument doc, {
+  int maxDurationMs = maxDurationMs,
+}) {
   final medias = doc.objects.whereType<MediaObject>();
   final primary = medias.isEmpty ? null : medias.first;
   if (primary == null) return doc.copyWith(durationMs: 0);
@@ -294,4 +300,63 @@ CompositionDocument removeObject(CompositionDocument doc, String id) {
   return doc.copyWith(
     objects: doc.objects.where((o) => o.id != id).toList(),
   );
+}
+
+CompositionObject? findObject(CompositionDocument doc, String id) {
+  for (final o in doc.objects) {
+    if (o.id == id) return o;
+  }
+  return null;
+}
+
+MediaObject? primaryMedia(CompositionDocument doc) =>
+    doc.objects.whereType<MediaObject>().firstOrNull;
+
+/// Every media and mask id in the document, once each, in object order.
+List<String> collectAssetIds(CompositionDocument doc) => {
+      for (final o in doc.objects.whereType<MediaObject>()) ...[
+        o.assetId,
+        ?o.maskAssetId,
+      ],
+    }.toList();
+
+/// Swap local ids for stored ones after upload. Ids missing from [map] are left alone.
+CompositionDocument remapAssetIds(
+  CompositionDocument doc,
+  Map<String, String> map,
+) =>
+    doc.copyWith(
+      objects: [
+        for (final o in doc.objects)
+          o is MediaObject
+              ? o.copyWith(
+                  assetId: map[o.assetId],
+                  maskAssetId: map[o.maskAssetId],
+                )
+              : o,
+      ],
+    );
+
+/// Change the crop without moving the picture: the kept pixels stay where they are on the canvas.
+CompositionDocument updateCropInPlace(
+  CompositionDocument doc,
+  String id,
+  CropRect crop,
+) {
+  return _mapObject(doc, id, (o) {
+    if (o is! MediaObject) throw StateError('crop only on media');
+    final old = o.crop;
+    if (old == null) return o.copyWith(crop: crop);
+    final t = o.transform;
+    final dx = (crop.x + crop.width / 2 - old.x - old.width / 2) * t.scaleX;
+    final dy = (crop.y + crop.height / 2 - old.y - old.height / 2) * t.scaleY;
+    final a = t.rotation * math.pi / 180;
+    return o.copyWith(
+      crop: crop,
+      transform: t.copyWith(
+        x: t.x + dx * math.cos(a) - dy * math.sin(a),
+        y: t.y + dx * math.sin(a) + dy * math.cos(a),
+      ),
+    );
+  });
 }

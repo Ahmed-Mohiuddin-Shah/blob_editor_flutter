@@ -10,12 +10,14 @@ import io.flutter.plugin.common.MethodChannel;
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler;
 import io.flutter.plugin.common.MethodChannel.Result;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** AGP9-safe video frame extract. Reuses retriever; work runs off the UI thread. */
+/** Reads video size, length and single frames. Everything touching the retriever runs on one worker. */
 public class BlobEditorPlugin implements FlutterPlugin, MethodCallHandler {
   private MethodChannel channel;
   private final ExecutorService executor = Executors.newSingleThreadExecutor();
@@ -31,72 +33,97 @@ public class BlobEditorPlugin implements FlutterPlugin, MethodCallHandler {
 
   @Override
   public void onMethodCall(MethodCall call, Result result) {
-    if ("durationMs".equals(call.method)) {
-      durationMs(call, result);
-      return;
+    switch (call.method) {
+      case "release":
+        // On the worker, so a frame being read is never pulled from under it.
+        executor.execute(
+            () -> {
+              releaseRetriever();
+              main.post(() -> result.success(null));
+            });
+        return;
+      case "durationMs":
+        run(call, result, this::info);
+        return;
+      case "posterPng":
+        run(call, result, () -> frame(call));
+        return;
+      default:
+        result.notImplemented();
     }
-    if ("release".equals(call.method)) {
-      releaseRetriever();
-      result.success(null);
-      return;
-    }
-    if (!"posterPng".equals(call.method)) {
-      result.notImplemented();
-      return;
-    }
+  }
+
+  private void run(MethodCall call, Result result, Callable<Object> work) {
     final String path = call.argument("path");
     if (path == null || path.isEmpty()) {
       result.error("bad_args", "path required", null);
       return;
     }
-    Integer maxWidthArg = call.argument("maxWidth");
-    final int maxWidth = maxWidthArg != null ? maxWidthArg : 480;
-    Number timeMsArg = call.argument("timeMs");
-    final long timeUs =
-        timeMsArg != null ? Math.max(0, (long) (timeMsArg.doubleValue() * 1000.0)) : 0L;
-    Boolean accurateArg = call.argument("accurate");
-    final boolean accurate = accurateArg == null || accurateArg;
-
     executor.execute(
         () -> {
           try {
-            ensureRetriever(path);
-            // accurate → CLOSEST (nearest frame); play preview → CLOSEST_SYNC (keyframes, faster)
-            final int option =
-                accurate
-                    ? MediaMetadataRetriever.OPTION_CLOSEST
-                    : MediaMetadataRetriever.OPTION_CLOSEST_SYNC;
-            Bitmap frame = retriever.getFrameAtTime(timeUs, option);
-            if (frame == null && accurate) {
-              frame =
-                  retriever.getFrameAtTime(
-                      timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-            }
-            if (frame == null) {
-              frame = retriever.getFrameAtTime();
-            }
-            if (frame == null) {
-              main.post(() -> result.error("no_frame", "could not decode video frame", null));
-              return;
-            }
-            Bitmap scaled = scaleDown(frame, maxWidth);
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            final int quality = accurate ? 75 : 55;
-            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out);
-            if (scaled != frame) {
-              scaled.recycle();
-            }
-            frame.recycle();
-            final byte[] bytes = out.toByteArray();
-            main.post(() -> result.success(bytes));
-          } catch (Exception e) {
+            openRetriever(path);
+            final Object answer = work.call();
+            main.post(() -> result.success(answer));
+          } catch (Exception | OutOfMemoryError e) {
             releaseRetriever();
-            main.post(() -> result.error("poster_failed", e.getMessage(), null));
+            main.post(() -> result.error("video_failed", e.getMessage(), null));
           }
         });
   }
 
-  private synchronized void ensureRetriever(String path) {
+  /** Size as shown, after the rotation stored in the file. */
+  private Object info() {
+    final int width = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+    final int height = number(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+    final boolean sideways =
+        number(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION) % 180 != 0;
+    final Map<String, Object> map = new HashMap<>();
+    map.put("durationMs", number(MediaMetadataRetriever.METADATA_KEY_DURATION));
+    map.put("width", sideways ? height : width);
+    map.put("height", sideways ? width : height);
+    return map;
+  }
+
+  private int number(int key) {
+    final String v = retriever.extractMetadata(key);
+    return v == null ? 0 : Integer.parseInt(v);
+  }
+
+  private Object frame(MethodCall call) throws IOException {
+    final Number maxWidthArg = call.argument("maxWidth");
+    final int maxWidth = maxWidthArg == null ? 480 : maxWidthArg.intValue();
+    final Number timeMs = call.argument("timeMs");
+    final long timeUs = timeMs == null ? 0 : Math.max(0, (long) (timeMs.doubleValue() * 1000));
+    final boolean accurate = !Boolean.FALSE.equals(call.argument("accurate"));
+
+    // Exact frames to scrub and export; key frames, which are faster, while playing.
+    Bitmap frame =
+        retriever.getFrameAtTime(
+            timeUs,
+            accurate
+                ? MediaMetadataRetriever.OPTION_CLOSEST
+                : MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+    if (frame == null) {
+      frame = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+    }
+    if (frame == null) {
+      frame = retriever.getFrameAtTime();
+    }
+    if (frame == null) {
+      throw new IOException("could not decode video frame");
+    }
+    final Bitmap scaled = scaleDown(frame, maxWidth);
+    final ByteArrayOutputStream out = new ByteArrayOutputStream();
+    scaled.compress(Bitmap.CompressFormat.JPEG, accurate ? 85 : 60, out);
+    if (scaled != frame) {
+      scaled.recycle();
+    }
+    frame.recycle();
+    return out.toByteArray();
+  }
+
+  private void openRetriever(String path) {
     if (retriever != null && path.equals(openPath)) {
       return;
     }
@@ -106,51 +133,31 @@ public class BlobEditorPlugin implements FlutterPlugin, MethodCallHandler {
     openPath = path;
   }
 
-  private synchronized void releaseRetriever() {
-    if (retriever != null) {
-      try {
-        retriever.release();
-      } catch (Exception ignored) {
-      }
-      retriever = null;
-      openPath = null;
-    }
-  }
-
-  private void durationMs(MethodCall call, Result result) {
-    final String path = call.argument("path");
-    if (path == null || path.isEmpty()) {
-      result.error("bad_args", "path required", null);
+  private void releaseRetriever() {
+    if (retriever == null) {
       return;
     }
-    executor.execute(
-        () -> {
-          try {
-            ensureRetriever(path);
-            String d = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
-            long ms = d != null ? Long.parseLong(d) : 0L;
-            Map<String, Object> map = new HashMap<>();
-            map.put("durationMs", ms);
-            main.post(() -> result.success(map));
-          } catch (Exception e) {
-            releaseRetriever();
-            main.post(() -> result.error("duration_failed", e.getMessage(), null));
-          }
-        });
+    try {
+      retriever.release();
+    } catch (Exception ignored) {
+      // Nothing left to free.
+    }
+    retriever = null;
+    openPath = null;
   }
 
   private static Bitmap scaleDown(Bitmap src, int maxWidth) {
     if (src.getWidth() <= maxWidth) {
       return src;
     }
-    int h = Math.max(1, (int) (src.getHeight() * (maxWidth / (float) src.getWidth())));
+    final int h = Math.max(1, Math.round(src.getHeight() * (maxWidth / (float) src.getWidth())));
     return Bitmap.createScaledBitmap(src, maxWidth, h, true);
   }
 
   @Override
   public void onDetachedFromEngine(FlutterPlugin.FlutterPluginBinding binding) {
     channel.setMethodCallHandler(null);
-    releaseRetriever();
-    executor.shutdownNow();
+    executor.execute(this::releaseRetriever);
+    executor.shutdown();
   }
 }

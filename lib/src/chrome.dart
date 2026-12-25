@@ -1,10 +1,11 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 
 /// Matches TS `themeMode`: light | dark | system.
 enum BlobThemeMode { light, dark, system }
 
+/// Neutral colours of the editors, the same values as the Blob website.
+///
+/// The `glass…` names are from the first release, when panels were frosted. They are flat now.
 class BlobChromeColors {
   const BlobChromeColors({
     required this.foreground,
@@ -24,24 +25,39 @@ class BlobChromeColors {
   final Color btn;
   final Color btnBorder;
 
+  /// Panels.
+  Color get surface => glass;
+
+  /// Behind everything.
+  Color get background => glassSolid;
+
+  /// Buttons and swatches.
+  Color get control => btn;
+
+  /// Slider tracks and field borders.
+  Color get line => btnBorder;
+
+  bool get isDark =>
+      ThemeData.estimateBrightnessForColor(glassSolid) == Brightness.dark;
+
   static const light = BlobChromeColors(
     foreground: Color(0xFF000000),
-    muted: Color(0xFF666666),
-    glass: Color(0x8CFFFFFF),
-    glassSolid: Color(0xB8FFFFFF),
-    glassBorder: Color(0x14000000),
-    btn: Color(0x0F000000),
-    btnBorder: Color(0x1F000000),
+    muted: Color(0xFF595959),
+    glass: Color(0xFFF5F5F5),
+    glassSolid: Color(0xFFFFFFFF),
+    glassBorder: Color(0x33000000),
+    btn: Color(0xFFE8E8E8),
+    btnBorder: Color(0x33000000),
   );
 
   static const dark = BlobChromeColors(
     foreground: Color(0xFFFFFFFF),
-    muted: Color(0x9EFFFFFF),
-    glass: Color(0x8C1A1A1A),
-    glassSolid: Color(0xB81A1A1A),
-    glassBorder: Color(0x1FFFFFFF),
-    btn: Color(0x1AFFFFFF),
-    btnBorder: Color(0x2EFFFFFF),
+    muted: Color(0xB3FFFFFF),
+    glass: Color(0xFF1A1A1A),
+    glassSolid: Color(0xFF000000),
+    glassBorder: Color(0x33FFFFFF),
+    btn: Color(0xFF383838),
+    btnBorder: Color(0x33FFFFFF),
   );
 
   static BlobChromeColors resolve(BlobThemeMode mode, Brightness platform) {
@@ -51,7 +67,7 @@ class BlobChromeColors {
   }
 }
 
-/// Frosted glass panel (backdrop blur + translucent fill).
+/// Flat panel. The name is from the first release, when it was frosted.
 class BlobGlass extends StatelessWidget {
   const BlobGlass({
     super.key,
@@ -67,20 +83,11 @@ class BlobGlass extends StatelessWidget {
   final EdgeInsetsGeometry? padding;
 
   @override
-  Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: borderRadius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: colors.glass,
-            borderRadius: borderRadius,
-            border: Border.all(color: colors.glassBorder),
-          ),
-          child: padding == null ? child : Padding(padding: padding!, child: child),
+  Widget build(BuildContext context) => DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surface,
+          borderRadius: borderRadius,
         ),
-      ),
-    );
-  }
+        child: Padding(padding: padding ?? EdgeInsets.zero, child: child),
+      );
 }

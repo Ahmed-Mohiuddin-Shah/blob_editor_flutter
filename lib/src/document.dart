@@ -1,9 +1,13 @@
 import 'dart:typed_data';
 
+import 'package:image_picker/image_picker.dart' show XFile;
+
 /// BLOB Composition document — mirrors TS `blob-editor` core (v2, simplified).
 
 const int documentVersion = 2;
 const int canvasSize = 1024;
+
+/// Default cap for GIF and video length. Hosts can raise it where a `maxDurationMs` is accepted.
 const int maxDurationMs = 10000;
 const double defaultFpsGif = 15;
 const double defaultFpsVideo = 24;
@@ -183,7 +187,9 @@ class MediaObject implements CompositionObject {
 
   MediaObject copyWith({
     Transform2D? transform,
+    String? assetId,
     CropRect? crop,
+    bool clearCrop = false,
     String? maskAssetId,
     bool clearMask = false,
     TimeRange? keep,
@@ -194,10 +200,10 @@ class MediaObject implements CompositionObject {
   }) =>
       MediaObject(
         id: id,
-        assetId: assetId,
+        assetId: assetId ?? this.assetId,
         kind: kind ?? this.kind,
         transform: transform ?? this.transform,
-        crop: crop ?? this.crop,
+        crop: clearCrop ? null : (crop ?? this.crop),
         maskAssetId: clearMask ? null : (maskAssetId ?? this.maskAssetId),
         keep: clearKeep ? null : (keep ?? this.keep),
         outline: clearOutline ? null : (outline ?? this.outline),
@@ -219,7 +225,7 @@ class MediaObject implements CompositionObject {
   factory MediaObject.fromJson(Map<String, dynamic> j) {
     TimeRange? keep = _coerceKeep(j['keep']);
     if (keep == null && j['timing'] is Map) {
-      final t = j['timing'] as Map<String, dynamic>;
+      final t = Map<String, dynamic>.from(j['timing'] as Map);
       var start = (t['start'] as num).toDouble();
       var end = (t['end'] as num).toDouble();
       if (end <= 120 && start < 120) {
@@ -232,15 +238,15 @@ class MediaObject implements CompositionObject {
       id: j['id'] as String,
       assetId: j['asset_id'] as String,
       kind: MediaKindJson.parse(j['kind'] as String?),
-      transform: Transform2D.fromJson(j['transform'] as Map<String, dynamic>),
+      transform: Transform2D.fromJson(Map<String, dynamic>.from(j['transform'] as Map)),
       crop: j['crop'] == null
           ? null
-          : CropRect.fromJson(j['crop'] as Map<String, dynamic>),
+          : CropRect.fromJson(Map<String, dynamic>.from(j['crop'] as Map)),
       maskAssetId: j['mask_asset_id'] as String?,
       keep: keep,
       outline: j['outline'] == null
           ? null
-          : OutlineStyle.fromJson(j['outline'] as Map<String, dynamic>),
+          : OutlineStyle.fromJson(Map<String, dynamic>.from(j['outline'] as Map)),
     );
   }
 }
@@ -343,8 +349,8 @@ class TextObject implements CompositionObject {
         text: j['text'] as String,
         font: j['font'] as String,
         fontSize: (j['font_size'] as num).toDouble(),
-        transform: Transform2D.fromJson(j['transform'] as Map<String, dynamic>),
-        style: ObjectTextStyle.fromJson(j['style'] as Map<String, dynamic>),
+        transform: Transform2D.fromJson(Map<String, dynamic>.from(j['transform'] as Map)),
+        style: ObjectTextStyle.fromJson(Map<String, dynamic>.from(j['style'] as Map)),
       );
 }
 
@@ -372,8 +378,8 @@ class CanvasSpec {
       };
 
   factory CanvasSpec.fromJson(Map<String, dynamic> j) => CanvasSpec(
-        width: j['width'] as int,
-        height: j['height'] as int,
+        width: (j['width'] as num).toInt(),
+        height: (j['height'] as num).toInt(),
         background: j['background'] as String,
       );
 }
@@ -422,9 +428,9 @@ class CompositionDocument {
       };
 
   factory CompositionDocument.fromJson(Map<String, dynamic> j) {
-    final ver = j['version'] as int? ?? 1;
+    final ver = (j['version'] as num?)?.toInt() ?? 1;
     final objs = (j['objects'] as List<dynamic>).map((raw) {
-      final m = raw as Map<String, dynamic>;
+      final m = Map<String, dynamic>.from(raw as Map);
       final type = m['type'] as String;
       if (type == 'media') return MediaObject.fromJson(m);
       if (type == 'text') return TextObject.fromJson(m);
@@ -435,12 +441,12 @@ class CompositionDocument {
     final primary = medias.isEmpty ? null : medias.first;
     AudioTrack? audio;
     if (primary?.kind == MediaKind.video && j['audio'] is Map) {
-      audio = AudioTrack.fromJson(j['audio'] as Map<String, dynamic>);
+      audio = AudioTrack.fromJson(Map<String, dynamic>.from(j['audio'] as Map));
     }
 
     return CompositionDocument(
       version: ver == 1 ? documentVersion : ver,
-      canvas: CanvasSpec.fromJson(j['canvas'] as Map<String, dynamic>),
+      canvas: CanvasSpec.fromJson(Map<String, dynamic>.from(j['canvas'] as Map)),
       objects: objs,
       durationMs: (j['duration_ms'] as num?)?.toDouble() ?? 0,
       fps: (j['fps'] as num?)?.toDouble() ?? defaultFpsGif,
@@ -449,9 +455,33 @@ class CompositionDocument {
   }
 }
 
+enum ExportAssetRole { primary, overlay, mask }
+
+/// Original file behind one `asset_id` / `mask_asset_id` in the document.
+class ExportAsset {
+  const ExportAsset({
+    required this.id,
+    required this.file,
+    required this.kind,
+    required this.role,
+    required this.width,
+    required this.height,
+  });
+
+  final String id;
+
+  /// Read it with `readAsBytes()` or stream it with `openRead()`; videos can be large.
+  final XFile file;
+  final MediaKind kind;
+  final ExportAssetRole role;
+  final int width;
+  final int height;
+}
+
 class ExportPayload {
   ExportPayload({
     required this.document,
+    this.assets = const [],
     required this.chat,
     required this.thumbnail,
     required this.full,
@@ -461,9 +491,15 @@ class ExportPayload {
   });
 
   final CompositionDocument document;
+
+  /// Every file the design uses. Upload the ones you have not stored yet, then swap ids with
+  /// `remapAssetIds`. Assets that came from `resolveAsset` keep the id you gave them.
+  final List<ExportAsset> assets;
   final Uint8List chat;
   final Uint8List thumbnail;
   final Uint8List full;
+
+  /// First image's cutout: source-sized, without the border. Prefer [assets], which has every mask.
   final Uint8List? mask;
   final Background background;
   final String mimeType;

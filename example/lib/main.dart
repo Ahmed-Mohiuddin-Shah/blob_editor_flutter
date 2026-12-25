@@ -3,41 +3,7 @@ import 'dart:ui' as ui;
 import 'package:blob_editor/blob_editor.dart';
 import 'package:flutter/material.dart';
 
-void main() {
-  runApp(const BlobEditorDemo());
-}
-
-enum _DemoMode { pick, composition, print }
-
-/// Screen size + system safe insets. Background paints full-bleed; pad content.
-class DemoScreen {
-  DemoScreen(this.size, this.safe);
-
-  factory DemoScreen.of(BuildContext context) {
-    final mq = MediaQuery.maybeOf(context);
-    return DemoScreen(
-      mq?.size ?? Size.zero,
-      mq?.padding ?? EdgeInsets.zero,
-    );
-  }
-
-  final Size size;
-  final EdgeInsets safe;
-
-  bool get isLandscape => size.width > size.height;
-
-  EdgeInsets pad({
-    double horizontal = 16,
-    double topExtra = 0,
-    double bottomExtra = 0,
-  }) =>
-      EdgeInsets.fromLTRB(
-        safe.left + horizontal,
-        safe.top + topExtra,
-        safe.right + horizontal,
-        safe.bottom + bottomExtra,
-      );
-}
+void main() => runApp(const BlobEditorDemo());
 
 class BlobEditorDemo extends StatefulWidget {
   const BlobEditorDemo({super.key});
@@ -47,325 +13,200 @@ class BlobEditorDemo extends StatefulWidget {
 }
 
 class _BlobEditorDemoState extends State<BlobEditorDemo> {
-  BlobThemeMode _themeMode = BlobThemeMode.system;
-  _DemoMode _mode = _DemoMode.pick;
+  BlobThemeMode _theme = BlobThemeMode.system;
 
   @override
-  Widget build(BuildContext context) {
-    final dark = _themeMode == BlobThemeMode.dark ||
-        (_themeMode == BlobThemeMode.system &&
-            WidgetsBinding.instance.platformDispatcher.platformBrightness ==
-                Brightness.dark);
-
-    return MaterialApp(
-      title: 'blob_editor example',
-      themeMode: dark ? ThemeMode.dark : ThemeMode.light,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFFF10EA0),
-          brightness: Brightness.light,
-        ),
-        useMaterial3: true,
-      ),
-      darkTheme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFFF10EA0),
+  Widget build(BuildContext context) => MaterialApp(
+        title: 'blob_editor example',
+        themeMode: ThemeMode.values.byName(_theme.name),
+        theme: ThemeData(colorSchemeSeed: const Color(0xFFF10EA0)),
+        darkTheme: ThemeData(
+          colorSchemeSeed: const Color(0xFFF10EA0),
           brightness: Brightness.dark,
         ),
-        useMaterial3: true,
-      ),
-      home: _Home(
-        themeMode: _themeMode,
-        mode: _mode,
-        onThemeMode: (m) => setState(() => _themeMode = m),
-        onMode: (m) => setState(() => _mode = m),
-      ),
-    );
-  }
+        home: _Home(
+          theme: _theme,
+          onTheme: (t) => setState(() => _theme = t),
+        ),
+      );
 }
 
 class _Home extends StatefulWidget {
-  const _Home({
-    required this.themeMode,
-    required this.mode,
-    required this.onThemeMode,
-    required this.onMode,
-  });
-
-  final BlobThemeMode themeMode;
-  final _DemoMode mode;
-  final ValueChanged<BlobThemeMode> onThemeMode;
-  final ValueChanged<_DemoMode> onMode;
+  const _Home({required this.theme, required this.onTheme});
+  final BlobThemeMode theme;
+  final ValueChanged<BlobThemeMode> onTheme;
 
   @override
   State<_Home> createState() => _HomeState();
 }
 
 class _HomeState extends State<_Home> {
-  String _log = '';
-  Map<String, ui.Image>? _demoImages;
+  /// A real app uploads these, then calls `remapAssetIds` with the ids it stored them under.
+  ExportPayload? _saved;
+  final _files = <String, XFile>{};
+  PrintDocument? _sheet;
 
-  static const _demoColors = <String, Color>{
-    'pink': Color(0xFFF10EA0),
-    'orange': Color(0xFFE95214),
-    'teal': Color(0xFF0AABB5),
-    'violet': Color(0xFF7C3AED),
-    'lime': Color(0xFF84CC16),
-    'sky': Color(0xFF38BDF8),
-  };
+  Future<void> _open(Widget Function(ValueChanged<bool> onDirty) editor) =>
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => EditorPage(editor: editor)),
+      );
 
-  @override
-  void initState() {
-    super.initState();
-    _bakeDemoStickers();
-  }
+  void _edit({bool reopen = false}) => _open(
+        (onDirty) => BlobEditor(
+          themeMode: widget.theme,
+          title: const Text('New sticker'),
+          exportLabel: 'Save',
+          document: reopen ? _saved!.document.toJson() : null,
+          resolveAsset: (id) => _files[id],
+          onDirtyChange: onDirty,
+          onCancel: () => Navigator.of(context).maybePop(),
+          onExport: (payload) {
+            setState(() {
+              _saved = payload;
+              for (final a in payload.assets) {
+                _files[a.id] = a.file;
+              }
+            });
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
+            });
+          },
+        ),
+      );
 
-  Future<void> _bakeDemoStickers() async {
-    final out = <String, ui.Image>{};
-    for (final e in _demoColors.entries) {
-      final recorder = ui.PictureRecorder();
-      final canvas = Canvas(recorder);
-      final paint = Paint()..color = e.value;
-      canvas.drawCircle(const Offset(64, 64), 60, paint);
-      paint
-        ..color = Colors.white
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 6;
-      canvas.drawCircle(const Offset(64, 64), 60, paint);
-      final picture = recorder.endRecording();
-      out[e.key] = await picture.toImage(128, 128);
+  Future<void> _print() async {
+    final images = await _demoStickers();
+    if (!mounted) return;
+    await _open(
+      (onDirty) => PrintLayout(
+        themeMode: widget.theme,
+        title: const Text('Sticker sheet'),
+        exportLabel: 'Save',
+        document: _sheet?.toJson(),
+        assets: [
+          for (final name in images.keys) PrintAssetMeta(id: name, label: name),
+        ],
+        resolveAsset: (id) async => images[id],
+        onDirtyChange: onDirty,
+        onCancel: () => Navigator.of(context).maybePop(),
+        onExport: (payload) => setState(() => _sheet = payload.document),
+      ),
+    );
+    for (final i in images.values) {
+      i.dispose();
     }
-    if (mounted) setState(() => _demoImages = out);
   }
 
   @override
   Widget build(BuildContext context) {
-    final screen = DemoScreen.of(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final pad = screen.pad(topExtra: kToolbarHeight, horizontal: 16);
-    final title = switch (widget.mode) {
-      _DemoMode.pick => 'blob editor',
-      _DemoMode.composition => 'composition',
-      _DemoMode.print => 'print layout',
+    final saved = _saved;
+    return Scaffold(
+      appBar: AppBar(title: const Text('blob editor')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          SegmentedButton<BlobThemeMode>(
+            segments: [
+              for (final m in BlobThemeMode.values)
+                ButtonSegment(value: m, label: Text(m.name)),
+            ],
+            selected: {widget.theme},
+            onSelectionChanged: (s) => widget.onTheme(s.single),
+          ),
+          const SizedBox(height: 16),
+          FilledButton(onPressed: _edit, child: const Text('Make a sticker')),
+          const SizedBox(height: 8),
+          FilledButton.tonal(
+            onPressed: _print,
+            child: const Text('Lay out a print sheet'),
+          ),
+          if (saved != null) ...[
+            const SizedBox(height: 24),
+            Image.memory(saved.full, height: 240),
+            const SizedBox(height: 8),
+            for (final a in saved.assets)
+              Text('${a.role.name}: ${a.kind.name}, ${a.width} × ${a.height}'),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () => _edit(reopen: true),
+              child: const Text('Edit again'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Full-screen editor that asks before unsaved edits are lost.
+class EditorPage extends StatefulWidget {
+  const EditorPage({super.key, required this.editor});
+  final Widget Function(ValueChanged<bool> onDirty) editor;
+
+  @override
+  State<EditorPage> createState() => _EditorPageState();
+}
+
+class _EditorPageState extends State<EditorPage> {
+  bool _dirty = false;
+
+  // Built once: the editor keeps its own state, and the home page behind it may rebuild.
+  late final _editor = widget.editor((d) => setState(() => _dirty = d));
+
+  Future<void> _askToLeave() async {
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Leave without saving?'),
+        content: const Text('Your edits will be lost.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Keep editing'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Leave'),
+          ),
+        ],
+      ),
+    );
+    if ((leave ?? false) && mounted) Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+        canPop: !_dirty,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _askToLeave();
+        },
+        child: Scaffold(body: _editor),
+      );
+}
+
+Future<Map<String, ui.Image>> _demoStickers() async => {
+      for (final (name, color) in const [
+        ('Pink', Color(0xFFF10EA0)),
+        ('Orange', Color(0xFFE95214)),
+        ('Teal', Color(0xFF0AABB5)),
+        ('Violet', Color(0xFF7C3AED)),
+        ('Lime', Color(0xFF84CC16)),
+        ('Sky', Color(0xFF38BDF8)),
+      ])
+        name: await _dot(color),
     };
 
-    return Scaffold(
-      extendBodyBehindAppBar: true,
-      extendBody: true,
-      appBar: AppBar(
-        title: Text(title),
-        leading: widget.mode != _DemoMode.pick
-            ? IconButton(
-                icon: const Icon(Icons.arrow_back),
-                onPressed: () {
-                  setState(() => _log = '');
-                  widget.onMode(_DemoMode.pick);
-                },
-              )
-            : null,
-        backgroundColor: dark
-            ? const Color(0x991A1A1A)
-            : const Color(0x99FFFFFF),
-        elevation: 0,
-        flexibleSpace: ClipRect(
-          child: BackdropFilter(
-            filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
-            child: const SizedBox.expand(),
-          ),
-        ),
-      ),
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: RadialGradient(
-                center: const Alignment(-0.6, -0.8),
-                radius: 1.2,
-                colors: dark
-                    ? const [Color(0x59F10EA0), Color(0x000A0A0A)]
-                    : const [Color(0x33F10EA0), Color(0x00F5F5F5)],
-              ),
-              color: dark ? const Color(0xFF0A0A0A) : const Color(0xFFF5F5F5),
-            ),
-          ),
-          Padding(
-            padding: pad,
-            child: switch (widget.mode) {
-              _DemoMode.pick => _picker(dark),
-              _DemoMode.composition => screen.isLandscape
-                  ? _compositionLandscape(dark)
-                  : _compositionPortrait(dark),
-              _DemoMode.print => _printBody(dark),
-            },
-          ),
-        ],
-      ),
+Future<ui.Image> _dot(Color color) {
+  final recorder = ui.PictureRecorder();
+  Canvas(recorder)
+    ..drawCircle(const Offset(128, 128), 120, Paint()..color = color)
+    ..drawCircle(
+      const Offset(128, 128),
+      108,
+      Paint()
+        ..color = Colors.white
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 8,
     );
-  }
-
-  Widget _picker(bool dark) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'Choose an editor',
-          style: TextStyle(color: dark ? Colors.white70 : Colors.black54),
-        ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          children: [
-            for (final m in BlobThemeMode.values)
-              ChoiceChip(
-                label: Text(m.name),
-                selected: widget.themeMode == m,
-                onSelected: (_) => widget.onThemeMode(m),
-              ),
-          ],
-        ),
-        const SizedBox(height: 24),
-        FilledButton(
-          onPressed: () => widget.onMode(_DemoMode.composition),
-          child: const Text('Composition — 1024² sticker editor'),
-        ),
-        const SizedBox(height: 12),
-        FilledButton.tonal(
-          onPressed: () => widget.onMode(_DemoMode.print),
-          child: const Text('Print layout — A4 / pack stickers'),
-        ),
-      ],
-    );
-  }
-
-  Widget _editor() {
-    return BlobEditor(
-      blocky: false,
-      themeMode: widget.themeMode,
-      primary: const Color(0xFFF10EA0),
-      secondary: const Color(0xFFE95214),
-      onCancel: () => widget.onMode(_DemoMode.pick),
-      onExport: (payload) {
-        setState(() {
-          _log =
-              'bg=${payload.background}\n'
-              'chat=${payload.chat.length}B\n'
-              'thumbnail=${payload.thumbnail.length}B\n'
-              'full=${payload.full.length}B\n'
-              'mask=${payload.mask?.length ?? 0}B\n'
-              'objects=${payload.document.objects.length}';
-        });
-      },
-    );
-  }
-
-  Widget _compositionChrome(bool dark) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          'Pick an image → edit → Export returns document + PNGs',
-          style: TextStyle(color: dark ? Colors.white70 : Colors.black54),
-        ),
-        const SizedBox(height: 12),
-        Wrap(
-          spacing: 8,
-          children: [
-            for (final m in BlobThemeMode.values)
-              ChoiceChip(
-                label: Text(m.name),
-                selected: widget.themeMode == m,
-                onSelected: (_) => widget.onThemeMode(m),
-              ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _compositionPortrait(bool dark) {
-    return ListView(
-      padding: EdgeInsets.zero,
-      children: [
-        _compositionChrome(dark),
-        const SizedBox(height: 16),
-        _editor(),
-        if (_log.isNotEmpty) ...[
-          const SizedBox(height: 16),
-          Text(_log, style: const TextStyle(fontFamily: 'monospace')),
-        ],
-      ],
-    );
-  }
-
-  Widget _compositionLandscape(bool dark) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SizedBox(
-          height: 36,
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Wrap(
-              spacing: 8,
-              children: [
-                for (final m in BlobThemeMode.values)
-                  ChoiceChip(
-                    label: Text(m.name),
-                    selected: widget.themeMode == m,
-                    onSelected: (_) => widget.onThemeMode(m),
-                    visualDensity: VisualDensity.compact,
-                  ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 8),
-        Expanded(child: _editor()),
-      ],
-    );
-  }
-
-  Widget _printBody(bool dark) {
-    final images = _demoImages;
-    if (images == null) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    // Portrait-locked chrome: no outer scroll — PrintLayout fills the viewport.
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: PrintLayout(
-            themeMode: widget.themeMode,
-            assets: [
-              for (final e in _demoColors.entries)
-                PrintAssetMeta(id: e.key, label: e.key),
-            ],
-            resolveAsset: (id) async => images[id],
-            onCancel: () => widget.onMode(_DemoMode.pick),
-            onExport: (payload) {
-              setState(() {
-                _log =
-                    'preview=${payload.previewPng.length}B · '
-                    'items=${payload.document.items.length} · '
-                    '${payload.document.page.widthMm}×${payload.document.page.heightMm}mm';
-              });
-            },
-          ),
-        ),
-        if (_log.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              _log,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
-            ),
-          ),
-      ],
-    );
-  }
+  return recorder.endRecording().toImage(256, 256);
 }

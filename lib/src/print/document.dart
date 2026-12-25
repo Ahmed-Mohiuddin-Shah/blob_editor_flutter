@@ -72,7 +72,9 @@ class PrintPage {
   factory PrintPage.fromJson(Map<String, dynamic> j) => PrintPage(
         widthMm: (j['width_mm'] as num).toDouble(),
         heightMm: (j['height_mm'] as num).toDouble(),
-        marginMm: PrintMargins.fromJson(j['margin_mm'] as Map<String, dynamic>),
+        marginMm: PrintMargins.fromJson(
+          Map<String, dynamic>.from(j['margin_mm'] as Map),
+        ),
         background: j['background'] as String? ?? '#FFFFFF',
         cutMarks: j['cut_marks'] as bool? ?? true,
       );
@@ -156,9 +158,9 @@ class PrintDocument {
 
   factory PrintDocument.fromJson(Map<String, dynamic> j) => PrintDocument(
         version: j['version'] as int? ?? printDocumentVersion,
-        page: PrintPage.fromJson(j['page'] as Map<String, dynamic>),
+        page: PrintPage.fromJson(Map<String, dynamic>.from(j['page'] as Map)),
         items: (j['items'] as List<dynamic>? ?? [])
-            .map((e) => PrintItem.fromJson(e as Map<String, dynamic>))
+            .map((e) => PrintItem.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),
       );
 }
