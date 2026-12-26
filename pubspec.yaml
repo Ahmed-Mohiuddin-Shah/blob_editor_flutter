@@ -1,9 +1,23 @@
 name: blob_editor
-description: BLOB Composition editor — portable Dart core + Android-first drop-in UI.
-version: 0.1.0
+description: Sticker and meme editor for images, GIFs and videos, plus a print sheet layout editor. Shares its document format with the blob-editor npm package.
+version: 0.2.2
 homepage: https://github.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter
 repository: https://github.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter
 issue_tracker: https://github.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter/issues
+
+screenshots:
+  - description: Cutting out a character and adding a white sticker border.
+    path: doc/cutout.gif
+  - description: Adding text and choosing a background colour.
+    path: doc/text.gif
+  - description: Trimming a GIF on the timeline.
+    path: doc/trim.gif
+  - description: Playing a video in the editor.
+    path: doc/video.gif
+  - description: Arranging stickers on a print sheet.
+    path: doc/print-arrange.gif
+  - description: Filling a print sheet with a grid of stickers.
+    path: doc/print-grid.gif
 
 environment:
   sdk: ^3.13.4
@@ -12,13 +26,15 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  google_fonts: ^8.2.1
   image_picker: ^1.1.2
+  lucide_icons_flutter: ^4.0.5
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
+  image_picker_platform_interface: ^2.11.2
+  plugin_platform_interface: ^2.1.8
 
 flutter:
   plugin:
@@ -26,3 +42,9 @@ flutter:
       android:
         package: dev.blob.editor
         pluginClass: BlobEditorPlugin
+      ios:
+        pluginClass: BlobEditorPlugin
+  fonts:
+    - family: Anton
+      fonts:
+        - asset: assets/fonts/Anton-Regular.ttf

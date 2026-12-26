@@ -1,105 +1,231 @@
-import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import 'document.dart';
 import 'fonts.dart';
+import 'mask.dart';
 import 'sizes.dart';
 
 typedef AssetResolver = ui.Image? Function(String assetId);
 
-Color? _parseColor(String v) {
-  if (v == 'transparent') return null;
-  if (v.length == 7 && v.startsWith('#')) {
-    final n = int.parse(v.substring(1), radix: 16);
-    return Color(0xFF000000 | n);
+/// Real size of an asset whose bitmap was decoded smaller. Crops are always in real pixels.
+typedef AssetSizeResolver = Size? Function(String assetId);
+
+/// `#RRGGBB` to a colour; null for `transparent` or anything else.
+Color? parseHexColor(String v) {
+  if (v.length != 7 || !v.startsWith('#')) return null;
+  final n = int.tryParse(v.substring(1), radix: 16);
+  return n == null ? null : Color(0xFF000000 | n);
+}
+
+final _smooth = Paint()..filterQuality = FilterQuality.medium;
+
+/// Finished sticker borders, kept while nothing they depend on changes. They are slow to draw.
+class BorderCache {
+  final _entries = <String, ({List<Object?> deps, _Border border})>{};
+
+  _Border _get(String id, List<Object?> deps, _Border Function() build) {
+    final hit = _entries[id];
+    if (hit != null) {
+      var same = true;
+      for (var i = 0; i < deps.length; i++) {
+        if (deps[i] != hit.deps[i]) same = false;
+      }
+      if (same) return hit.border;
+      hit.border.image.dispose();
+    }
+    final border = build();
+    _entries[id] = (deps: deps, border: border);
+    return border;
   }
-  return null;
+
+  void clear() {
+    for (final e in _entries.values) {
+      e.border.image.dispose();
+    }
+    _entries.clear();
+  }
 }
 
-void _drawBackground(Canvas canvas, Background background) {
-  final c = _parseColor(background);
-  if (c == null) return;
-  canvas.drawRect(
-    Rect.fromLTWH(0, 0, canvasSize.toDouble(), canvasSize.toDouble()),
-    Paint()..color = c,
+/// [image] covers the crop plus [pad] source pixels on every side.
+typedef _Border = ({ui.Image image, double pad});
+
+/// Crop and mask, centred on the origin, in source pixels.
+void _drawCutout(
+  Canvas canvas,
+  MediaObject obj,
+  ui.Image image,
+  ui.Image? mask,
+  Size natural,
+  Rect crop,
+) {
+  final kx = image.width / natural.width;
+  final ky = image.height / natural.height;
+  final src = Rect.fromLTWH(
+    crop.left * kx,
+    crop.top * ky,
+    crop.width * kx,
+    crop.height * ky,
   );
+  final dst = Rect.fromCenter(
+    center: Offset.zero,
+    width: crop.width,
+    height: crop.height,
+  );
+  if (mask == null) {
+    canvas.drawImageRect(image, src, dst, _smooth);
+    return;
+  }
+  canvas.saveLayer(dst.inflate(1), Paint());
+  canvas.drawImageRect(image, src, dst, _smooth);
+  // In a layer of its own, so it also clears the soft pixels along the picture's edge.
+  canvas.saveLayer(null, Paint()..blendMode = BlendMode.dstIn);
+  canvas.drawImageRect(
+    mask,
+    maskSourceRect(imageSize(mask), natural, obj.crop),
+    dst,
+    _smooth,
+  );
+  canvas
+    ..restore()
+    ..restore();
 }
 
-void _drawMedia(Canvas canvas, MediaObject obj, AssetResolver resolver) {
+/// The cutout stamped around rings, then tinted.
+_Border _buildBorder(
+  MediaObject obj,
+  ui.Image image,
+  ui.Image? mask,
+  Size natural,
+  Rect crop,
+  double k,
+) {
+  final w = math.max(1, (crop.width * k).ceil());
+  final h = math.max(1, (crop.height * k).ceil());
+  final shapeRecorder = ui.PictureRecorder();
+  final shapeCanvas = Canvas(shapeRecorder)
+    ..translate(w / 2, h / 2)
+    ..scale(k);
+  _drawCutout(shapeCanvas, obj, image, mask, natural, crop);
+  final shapePicture = shapeRecorder.endRecording();
+  final shape = shapePicture.toImageSync(w, h);
+  shapePicture.dispose();
+
+  final width = obj.outline!.width * k;
+  final pad = width.ceil() + 1;
+  final recorder = ui.PictureRecorder();
+  final canvas = Canvas(recorder)
+    ..saveLayer(
+      null,
+      Paint()
+        ..colorFilter = ColorFilter.mode(
+          parseHexColor(obj.outline!.color) ?? const Color(0xFFFFFFFF),
+          BlendMode.srcIn,
+        ),
+    );
+  for (final radius in [width, width * 2 / 3, width / 3]) {
+    final steps = math.max(8, (2 * math.pi * radius / 1.5).ceil());
+    for (var i = 0; i < steps; i++) {
+      final a = i / steps * 2 * math.pi;
+      canvas.drawImage(
+        shape,
+        Offset(pad + math.cos(a) * radius, pad + math.sin(a) * radius),
+        Paint(),
+      );
+    }
+  }
+  canvas.restore();
+  final picture = recorder.endRecording();
+  final out = picture.toImageSync(w + pad * 2, h + pad * 2);
+  picture.dispose();
+  shape.dispose();
+  return (image: out, pad: pad / k);
+}
+
+/// Power of two, so a border is not rebuilt on every step of a pinch.
+double _borderScale(MediaObject obj, Rect crop) {
+  final s = math.max(0.01, obj.transform.scaleX.abs());
+  final wanted = math.pow(2, (math.log(s) / math.ln2).ceil()).toDouble();
+  return math.min(math.min(1, wanted), 2048 / crop.longestSide);
+}
+
+void _drawMedia(
+  Canvas canvas,
+  MediaObject obj,
+  AssetResolver resolver,
+  AssetSizeResolver? sizes,
+  BorderCache? borders,
+) {
   final image = resolver(obj.assetId);
   if (image == null) return;
-
-  final crop = obj.crop;
-  final sw = crop?.width ?? image.width.toDouble();
-  final sh = crop?.height ?? image.height.toDouble();
-  final sx = crop?.x ?? 0;
-  final sy = crop?.y ?? 0;
-  final src = Rect.fromLTWH(sx, sy, sw, sh);
-  final dst = Rect.fromCenter(center: Offset.zero, width: sw, height: sh);
+  final natural = sizes?.call(obj.assetId) ?? imageSize(image);
+  final maskId = obj.maskAssetId;
+  final mask = maskId == null ? null : resolver(maskId);
+  final c = obj.crop;
+  final crop = c == null
+      ? Offset.zero & natural
+      : Rect.fromLTWH(c.x, c.y, c.width, c.height);
 
   canvas.save();
   canvas.translate(obj.transform.x, obj.transform.y);
   canvas.rotate(obj.transform.rotation * math.pi / 180);
   canvas.scale(obj.transform.scaleX, obj.transform.scaleY);
 
-  void drawMasked() {
-    final maskId = obj.maskAssetId;
-    final mask = maskId != null ? resolver(maskId) : null;
-    if (mask != null) {
-      canvas.saveLayer(dst, Paint());
-      canvas.drawImageRect(image, src, dst, Paint());
-      canvas.drawImageRect(
-        mask,
-        Rect.fromLTWH(0, 0, mask.width.toDouble(), mask.height.toDouble()),
-        dst,
-        Paint()..blendMode = BlendMode.dstIn,
-      );
-      canvas.restore();
-    } else {
-      canvas.drawImageRect(image, src, dst, Paint());
-    }
-  }
-
-  // ponytail: outline via blur+tint under content (ceiling: soft edge, not hard stroke)
   final outline = obj.outline;
   if (outline != null && outline.width > 0) {
-    final color = _parseColor(outline.color) ?? const Color(0xFFFFFFFF);
-    final w = outline.width;
-    canvas.saveLayer(dst.inflate(w + 4), Paint());
-    drawMasked();
-    canvas.drawPaint(Paint()
-      ..colorFilter = ColorFilter.mode(color, BlendMode.srcIn)
-      ..imageFilter = ui.ImageFilter.blur(sigmaX: w / 2, sigmaY: w / 2));
-    canvas.restore();
+    final k = _borderScale(obj, crop);
+    _Border build() => _buildBorder(obj, image, mask, natural, crop, k);
+    final border = borders?._get(
+          obj.id,
+          [image, mask, crop, outline.color, outline.width, k],
+          build,
+        ) ??
+        build();
+    canvas.drawImageRect(
+      border.image,
+      Offset.zero & imageSize(border.image),
+      Rect.fromLTWH(
+        -crop.width / 2 - border.pad,
+        -crop.height / 2 - border.pad,
+        border.image.width / k,
+        border.image.height / k,
+      ),
+      _smooth,
+    );
+    if (borders == null) border.image.dispose();
   }
-  drawMasked();
+  _drawCutout(canvas, obj, image, mask, natural, crop);
   canvas.restore();
 }
 
-TextStyle _memeTextStyle({
-  required String font,
-  required double fontSize,
-  Color? color,
-  Paint? foreground,
-}) {
-  final useMeme = font == memeFont || font == 'Impact';
-  if (useMeme) {
-    return GoogleFonts.anton(
-      fontSize: fontSize,
-      color: color,
-      foreground: foreground,
-    );
-  }
-  return TextStyle(
-    fontFamily: font,
-    fontSize: fontSize,
-    color: color,
-    foreground: foreground,
+TextPainter _textPainter(TextObject obj, {Color? color, Paint? foreground}) =>
+    TextPainter(
+      text: TextSpan(
+        // Canvas text on the web is always one line.
+        text: obj.text.replaceAll(RegExp(r'[\r\n]+'), ' '),
+        style: TextStyle(
+          fontFamily: isMemeFont(obj.font) ? memeFont : obj.font,
+          package: isMemeFont(obj.font) ? 'blob_editor' : null,
+          fontSize: obj.fontSize,
+          color: color,
+          foreground: foreground,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+
+/// Area of a text object around its own centre, before position, rotation and scale.
+Size textObjectSize(TextObject obj) {
+  final tp = _textPainter(obj);
+  final width = tp.width;
+  tp.dispose();
+  return Size(
+    math.max(obj.fontSize / 2, width) + obj.style.strokeWidth,
+    obj.fontSize * 1.2 + obj.style.strokeWidth,
   );
 }
 
@@ -109,62 +235,63 @@ void _drawText(Canvas canvas, TextObject obj) {
   canvas.rotate(obj.transform.rotation * math.pi / 180);
   canvas.scale(obj.transform.scaleX, obj.transform.scaleY);
 
-  final fill = _parseColor(obj.style.fill) ?? const Color(0xFFFFFFFF);
-  final stroke = _parseColor(obj.style.stroke) ?? const Color(0xFF000000);
-
-  if (obj.style.strokeWidth > 0) {
-    final strokeTp = TextPainter(
-      text: TextSpan(
-        text: obj.text,
-        style: _memeTextStyle(
-          font: obj.font,
-          fontSize: obj.fontSize,
-          foreground: Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = obj.style.strokeWidth
-            ..color = stroke
-            ..strokeJoin = StrokeJoin.round,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-      textAlign: TextAlign.center,
-    );
-    strokeTp.layout();
-    strokeTp.paint(canvas, Offset(-strokeTp.width / 2, -strokeTp.height / 2));
+  void paint(TextPainter tp) {
+    final line = tp.computeLineMetrics().firstOrNull;
+    if (line != null) {
+      final em = isMemeFont(obj.font)
+          ? memeFontBaseline
+          : (line.ascent - line.descent) / (2 * (line.ascent + line.descent));
+      tp.paint(
+        canvas,
+        Offset(-tp.width / 2, em * obj.fontSize - line.baseline),
+      );
+    }
+    tp.dispose();
   }
 
-  final fillTp = TextPainter(
-    text: TextSpan(
-      text: obj.text,
-      style: _memeTextStyle(
-        font: obj.font,
-        fontSize: obj.fontSize,
-        color: fill,
+  if (obj.style.strokeWidth > 0) {
+    paint(
+      _textPainter(
+        obj,
+        foreground: Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = obj.style.strokeWidth
+          ..color = parseHexColor(obj.style.stroke) ?? const Color(0xFF000000)
+          ..strokeJoin = StrokeJoin.round,
       ),
+    );
+  }
+  paint(
+    _textPainter(
+      obj,
+      color: parseHexColor(obj.style.fill) ?? const Color(0xFFFFFFFF),
     ),
-    textDirection: TextDirection.ltr,
-    textAlign: TextAlign.center,
   );
-  fillTp.layout();
-  fillTp.paint(canvas, Offset(-fillTp.width / 2, -fillTp.height / 2));
   canvas.restore();
 }
 
+/// Draws one frame on a 1024 by 1024 canvas. Stage, previews and exports all go through this.
 void paintComposition(
   Canvas canvas,
   CompositionDocument doc,
   AssetResolver resolver, {
   double tMs = 0,
+  AssetSizeResolver? sizes,
+  BorderCache? borders,
 }) {
   final t = doc.durationMs > 0 ? tMs : 0.0;
-  _drawBackground(canvas, doc.canvas.background);
+  final background = parseHexColor(doc.canvas.background);
+  if (background != null) {
+    canvas.drawRect(
+      const Rect.fromLTWH(0, 0, canvasSize * 1.0, canvasSize * 1.0),
+      Paint()..color = background,
+    );
+  }
   for (final obj in doc.objects) {
     switch (obj) {
       case MediaObject():
-        if (obj.keep != null && mapCompToSource(obj.keep, t) == null) {
-          continue;
-        }
-        _drawMedia(canvas, obj, resolver);
+        if (obj.keep != null && mapCompToSource(obj.keep, t) == null) continue;
+        _drawMedia(canvas, obj, resolver, sizes, borders);
       case TextObject():
         _drawText(canvas, obj);
     }
@@ -174,143 +301,89 @@ void paintComposition(
 Future<ui.Image> renderFrameImage(
   CompositionDocument doc,
   AssetResolver resolver,
-  double tMs,
-) async {
+  double tMs, {
+  AssetSizeResolver? sizes,
+}) async {
   final recorder = ui.PictureRecorder();
-  final canvas = Canvas(recorder);
-  paintComposition(canvas, doc, resolver, tMs: tMs);
+  final canvas = Canvas(recorder)
+    ..clipRect(const Rect.fromLTWH(0, 0, canvasSize * 1.0, canvasSize * 1.0));
+  paintComposition(canvas, doc, resolver, tMs: tMs, sizes: sizes);
   final picture = recorder.endRecording();
-  return picture.toImage(canvasSize, canvasSize);
+  try {
+    return await picture.toImage(canvasSize, canvasSize);
+  } finally {
+    picture.dispose();
+  }
 }
 
 Future<ui.Image> renderFullImage(
   CompositionDocument doc,
-  AssetResolver resolver,
-) async {
-  return renderFrameImage(doc, resolver, 0);
-}
+  AssetResolver resolver, {
+  AssetSizeResolver? sizes,
+}) =>
+    renderFrameImage(doc, resolver, 0, sizes: sizes);
 
-Future<Uint8List> _imageToPng(ui.Image image) async {
+Future<Uint8List> imageToPng(ui.Image image) async {
   final bd = await image.toByteData(format: ui.ImageByteFormat.png);
   if (bd == null) throw StateError('png encode failed');
   return bd.buffer.asUint8List();
 }
 
 Future<Uint8List> _scalePng(ui.Image source, int size) async {
-  if (size == canvasSize) return _imageToPng(source);
+  if (size == source.width) return imageToPng(source);
   final recorder = ui.PictureRecorder();
-  final canvas = Canvas(recorder);
-  canvas.drawImageRect(
+  Canvas(recorder).drawImageRect(
     source,
-    Rect.fromLTWH(0, 0, source.width.toDouble(), source.height.toDouble()),
+    Offset.zero & imageSize(source),
     Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()),
-    Paint()..filterQuality = FilterQuality.high,
+    _smooth,
   );
   final picture = recorder.endRecording();
   final scaled = await picture.toImage(size, size);
-  return _imageToPng(scaled);
+  picture.dispose();
+  try {
+    return await imageToPng(scaled);
+  } finally {
+    scaled.dispose();
+  }
 }
 
-/// Bake primary media alpha into a mask PNG when cutout/outline present.
+/// The first media object's cutout mask as a PNG in source space, or null when it has none.
+/// White = keep, alpha carries the cut. The outline is not included; it lives in the document.
 Future<Uint8List?> renderMaskPng(
   CompositionDocument doc,
   AssetResolver resolver,
 ) async {
-  MediaObject? media;
-  for (final o in doc.objects) {
-    if (o is MediaObject) {
-      media = o;
-      break;
-    }
+  final media = doc.objects.whereType<MediaObject>().firstOrNull;
+  final id = media?.maskAssetId;
+  final mask = id == null ? null : resolver(id)?.clone();
+  if (mask == null) return null;
+  try {
+    return await imageToPng(mask);
+  } finally {
+    mask.dispose();
   }
-  if (media == null || (media.maskAssetId == null && media.outline == null)) {
-    return null;
-  }
-  final image = resolver(media.assetId);
-  if (image == null) return null;
-
-  final crop = media.crop;
-  final sw = math.max(1, (crop?.width ?? image.width.toDouble()).round());
-  final sh = math.max(1, (crop?.height ?? image.height.toDouble()).round());
-  final sx = crop?.x ?? 0.0;
-  final sy = crop?.y ?? 0.0;
-  final src = Rect.fromLTWH(sx, sy, sw.toDouble(), sh.toDouble());
-  final dst = Rect.fromLTWH(0, 0, sw.toDouble(), sh.toDouble());
-
-  final recorder = ui.PictureRecorder();
-  final canvas = Canvas(recorder);
-
-  void drawMasked() {
-    final maskId = media!.maskAssetId;
-    final mask = maskId != null ? resolver(maskId) : null;
-    if (mask != null) {
-      canvas.saveLayer(dst, Paint());
-      canvas.drawImageRect(image, src, dst, Paint());
-      canvas.drawImageRect(
-        mask,
-        Rect.fromLTWH(0, 0, mask.width.toDouble(), mask.height.toDouble()),
-        dst,
-        Paint()..blendMode = BlendMode.dstIn,
-      );
-      canvas.restore();
-    } else {
-      canvas.drawImageRect(image, src, dst, Paint());
-    }
-  }
-
-  final outline = media.outline;
-  if (outline != null && outline.width > 0) {
-    final color = _parseColor(outline.color) ?? const Color(0xFFFFFFFF);
-    final w = outline.width;
-    canvas.saveLayer(dst.inflate(w + 4), Paint());
-    drawMasked();
-    canvas.drawPaint(Paint()
-      ..colorFilter = ColorFilter.mode(color, BlendMode.srcIn)
-      ..imageFilter = ui.ImageFilter.blur(sigmaX: w / 2, sigmaY: w / 2));
-    canvas.restore();
-  }
-  drawMasked();
-
-  final picture = recorder.endRecording();
-  final layer = await picture.toImage(sw, sh);
-  final bd = await layer.toByteData(format: ui.ImageByteFormat.rawRgba);
-  if (bd == null) return null;
-  final px = bd.buffer.asUint8List();
-  for (var i = 0; i < px.length; i += 4) {
-    final a = px[i + 3];
-    px[i] = a;
-    px[i + 1] = a;
-    px[i + 2] = a;
-    px[i + 3] = 255;
-  }
-  final completer = Completer<ui.Image>();
-  ui.decodeImageFromPixels(
-    px,
-    sw,
-    sh,
-    ui.PixelFormat.rgba8888,
-    completer.complete,
-  );
-  final gray = await completer.future;
-  return _imageToPng(gray);
 }
 
-/// Preview ≡ export: one full render, then scale. Optional mask when cutout used.
+/// One full render, then scaled. What the editor shows is what this returns.
 Future<ExportPayload> renderExports(
   CompositionDocument doc,
-  AssetResolver resolver,
-) async {
-  final fullImg = await renderFullImage(doc, resolver);
-  final chat = await _scalePng(fullImg, exportSizes['chat']!);
-  final thumbnail = await _scalePng(fullImg, exportSizes['thumbnail']!);
-  final full = await _scalePng(fullImg, exportSizes['full']!);
-  final mask = await renderMaskPng(doc, resolver);
-  return ExportPayload(
-    document: doc,
-    chat: chat,
-    thumbnail: thumbnail,
-    full: full,
-    mask: mask,
-    background: doc.canvas.background,
-  );
+  AssetResolver resolver, {
+  AssetSizeResolver? sizes,
+  List<ExportAsset> assets = const [],
+}) async {
+  final image = await renderFullImage(doc, resolver, sizes: sizes);
+  try {
+    return ExportPayload(
+      document: doc,
+      assets: assets,
+      chat: await _scalePng(image, exportSizes['chat']!),
+      thumbnail: await _scalePng(image, exportSizes['thumbnail']!),
+      full: await _scalePng(image, exportSizes['full']!),
+      mask: await renderMaskPng(doc, resolver),
+      background: doc.canvas.background,
+    );
+  } finally {
+    image.dispose();
+  }
 }

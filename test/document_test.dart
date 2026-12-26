@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:blob_editor/blob_editor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -123,7 +125,7 @@ void main() {
       expect(m.transform.scaleX, closeTo(1024 / 1920, 1e-9));
     });
 
-    test('createFromSource video sets duration and mute', () {
+    test('createFromSource video sets duration and keeps sound on', () {
       final doc = createFromSource(
         'v1',
         100,
@@ -133,7 +135,7 @@ void main() {
       );
       expect(doc.durationMs, 5000);
       expect(doc.canvas.background, '#000000');
-      expect(doc.audio?.muteSource, isTrue);
+      expect(doc.audio?.muteSource, isFalse);
       final m = doc.objects.first as MediaObject;
       expect(m.kind, MediaKind.video);
       expect(m.keep, isNotNull);
@@ -155,6 +157,51 @@ void main() {
       expect(media.transform.rotation, 45);
       expect(media.maskAssetId, 'mask1');
       expect(media.outline?.width, 8);
+    });
+
+    test('maxDurationMs override applies to new clips, trims and validation', () {
+      var doc = createFromSource('g', 10, 10,
+          kind: MediaKind.gif, durationMs: 14000, maxDurationMs: 15000);
+      expect(doc.durationMs, 14000);
+      doc = syncDurationFromPrimary(doc, maxDurationMs: 15000);
+      expect(doc.durationMs, 14000);
+      expect(validateDocument(doc.toJson(), maxDurationMs: 15000).durationMs, 14000);
+      expect(() => validateDocument(doc.toJson()), throwsA(isA<DocumentValidationException>()));
+    });
+
+    test('collectAssetIds and remapAssetIds cover overlays and masks', () {
+      var doc = createFromSource('a', 10, 10);
+      doc = applyMask(doc, doc.objects.first.id, 'm');
+      doc = addMedia(doc, assetId: 'b', kind: MediaKind.image, naturalWidth: 5, naturalHeight: 5);
+      expect(collectAssetIds(doc), ['a', 'm', 'b']);
+      final mapped = remapAssetIds(doc, {'a': '1', 'm': '2'});
+      expect(collectAssetIds(mapped), ['1', '2', 'b']);
+    });
+
+    test('updateCropInPlace keeps the picture still, also when rotated', () {
+      var doc = createFromSource('a', 400, 200);
+      final id = doc.objects.first.id;
+      doc = updateTransform(doc, id, scaleX: 2, scaleY: 2, rotation: 90);
+      const p = Offset(520, 700);
+      const natural = Size(400, 200);
+      final before = canvasToSource(doc.objects.first as MediaObject, natural, p);
+      doc = updateCropInPlace(doc, id, const CropRect(x: 100, y: 20, width: 250, height: 90));
+      final after = canvasToSource(doc.objects.first as MediaObject, natural, p);
+      expect((after - before).distance, lessThan(1e-6));
+    });
+
+    test('updateCrop can clear a crop', () {
+      final doc = createFromSource('a', 400, 200);
+      final next = updateCrop(doc, doc.objects.first.id, null);
+      expect((next.objects.first as MediaObject).crop, isNull);
+    });
+
+    test('malformed documents fail as validation errors', () {
+      final raw = createFromSource('a', 10, 10).toJson();
+      (raw['objects'] as List).first.remove('transform');
+      expect(() => validateDocument(raw), throwsA(isA<DocumentValidationException>()));
+      expect(() => validateDocument({'version': 2, 'canvas': 'x'}),
+          throwsA(isA<DocumentValidationException>()));
     });
 
     test('setTrim syncs duration', () {

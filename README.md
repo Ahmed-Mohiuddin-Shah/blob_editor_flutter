@@ -1,127 +1,146 @@
 # blob_editor
 
-Flutter / Dart package for **BLOB Composition** — same JSON document contract (**v2**) as the npm [`blob-editor`](https://www.npmjs.com/package/blob-editor) package — plus sibling **`PrintLayout`** for printable sticker sheets. Drop-in `BlobEditor` widget with built-in media pick.
+Sticker and meme editor for images, GIFs and videos, plus a print sheet layout editor.
 
-**UI only for animated output:** `onExport` returns document + still PNGs (+ optional mask). Host POSTs to server; Node worker runs `blob-editor/encode` → gif/mp4.
+Designs are saved as JSON (**BLOB Composition v2**, a 1024 × 1024 canvas) that the npm package [`blob-editor`](https://www.npmjs.com/package/blob-editor) also reads and writes, so a sticker made in your app can be edited on your website.
+
+| Cut out | Text and background | Trim |
+|:---:|:---:|:---:|
+| ![Tapping around a character to cut it out, then adding a white sticker border](https://raw.githubusercontent.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter/068bdbd4366e835a88d2b40dab63c862a379b7de/doc/cutout.gif) | ![Adding text, changing its size and colour, then picking a background colour](https://raw.githubusercontent.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter/068bdbd4366e835a88d2b40dab63c862a379b7de/doc/text.gif) | ![Playing a GIF, then choosing where it starts and ends](https://raw.githubusercontent.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter/068bdbd4366e835a88d2b40dab63c862a379b7de/doc/trim.gif) |
+
+| Video | Print sheet: arrange | Print sheet: grid |
+|:---:|:---:|:---:|
+| ![Playing a video, moving to another moment, then playing on from there](https://raw.githubusercontent.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter/fded95cdce6d046cbd0499e378a5e0ffc1808e47/doc/video.gif) | ![Placing stickers on an A4 page, then moving, resizing and turning them](https://raw.githubusercontent.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter/fded95cdce6d046cbd0499e378a5e0ffc1808e47/doc/print-arrange.gif) | ![Filling an A4 page with a grid of stickers, then adding a row](https://raw.githubusercontent.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter/fded95cdce6d046cbd0499e378a5e0ffc1808e47/doc/print-grid.gif) |
+
+Recorded on an Android phone. The first three are from BLOB, a sticker app built with this package.
 
 | Platform | Support |
 |----------|---------|
-| Android | API 21+ (primary) |
-| iOS | Scaffold present; not maintained this release |
+| Android | API 21 and later |
+| iOS | **Beta.** iOS 15 and later. Tested on a simulator only, not yet on an iPhone. |
+| Web, desktop | Not supported. Video needs the Android or iOS plugin. |
+
+Requires Flutter 3.47 or later.
 
 ## Install
-
-```yaml
-dependencies:
-  blob_editor: ^0.1.0
-```
 
 ```bash
 flutter pub add blob_editor
 ```
 
-Requires Flutter **3.47.x** / Dart **3.13.x**.
+On iOS, say why you need photos in `ios/Runner/Info.plist`:
 
-## Drop-in usage
+```xml
+<key>NSPhotoLibraryUsageDescription</key>
+<string>Choose photos and videos to turn into stickers.</string>
+```
+
+Android needs no permissions for the editor itself.
+
+## Usage
+
+Give the editor the full screen, or any space with a fixed height.
 
 ```dart
 import 'package:blob_editor/blob_editor.dart';
 
 BlobEditor(
-  primary: Color(0xFFF10EA0),
-  secondary: Color(0xFFE95214),
-  onPrimary: Colors.white,
-  onSecondary: Colors.white,
-  blocky: false,
-  themeMode: BlobThemeMode.system,
-  onCancel: () {},
-  onExport: (ExportPayload p) {
-    // p.document — Composition JSON v2
-    // p.chat / thumbnail / full — still PNG Uint8List
-    // p.mask — baked cutout alpha when brush/polygon/outline used
-    // upload document + assets; server encodes gif/video
+  // Leave out sourceFile to show a picker for an image, GIF or video.
+  sourceFile: file,
+  title: const Text('New sticker'),
+  onCancel: () => Navigator.of(context).maybePop(),
+  onExport: (payload) async {
+    // Upload every file, then point the design at your own ids.
+    final ids = <String, String>{};
+    for (final asset in payload.assets) {
+      ids[asset.id] = await upload(asset.file);
+    }
+    await save(remapAssetIds(payload.document, ids).toJson(), payload.full);
   },
 )
 ```
 
-### Props (parity with TS)
+The exported pictures are stills. To get an animated GIF or MP4, send the design to a server and run `blob-editor/encode` from the npm package there.
 
-| Prop | Meaning |
-|------|---------|
-| `sourceAsset?` | `ImageProvider`. If omitted, opens media picker. |
-| `document?` | Initial composition JSON `Map` (edit / remix); v1 migrates. |
-| `primary` / `onPrimary` / `secondary` / `onSecondary` | Theme colors |
-| `blocky` | `true` = sharp; `false` = Blobby soft radii |
-| `themeMode` | `BlobThemeMode.light` \| `.dark` \| `.system` |
-| `onExport` | `ExportPayload` with `document` + stills + optional `mask` |
-| `onCancel?` | Dismiss without export |
-
-Kind-gated UI (image ⊃ gif ⊃ video): crop/scale/rotate/text/undo; BG + multi for image/gif; **brush + polygon mask + outline** for image; trim for gif/video; mute for video.
-
-### Cutout (images)
-
-- **Brush add / remove** — paint keep/cut alpha on the stage (precise cursor; pan disabled while active). Brush size slider 8–64 (default 28).
-- **Polygon** — tap ≥3 points (auto-closes), then **Apply mask** to intersect the keep region with any existing mask.
-- **Apply mask** — commits the live brush/polygon session and exits the tool. Esc cancels in-progress polygon points.
-- **Clear mask** — drops `mask_asset_id`.
-- **White sticker border** — optional outline with width slider (2–32).
-
-Stage composites the same mask as export previews (`dstIn`). No in-package ML / auto remove-BG.
-
-### Layout
-
-Chrome: **header** (Cancel / Undo / Redo / Export) + **tool categories** with a **collapsible submenu**.
-
-Categories (kind / selection gated): Transform · Crop · Cutout · Text · Canvas.
-
-- **Narrow** (&lt;720px **or** unbounded height): previews → stage → timeline (if animated) → submenu panel → bottom category nav.
-- **Wide** (≥720px **and** bounded height from host, e.g. `Expanded`): tool nav + panel left \| stage + timeline center \| previews right.
-
-Timeline sits under the stage when `duration_ms > 0`, not inside the submenu. Put `BlobEditor` in an `Expanded` (or other bounded-height host) to enable the wide layout — a `ListView` host stays narrow even on wide tablets.
-
-## Android permissions
-
-```xml
-<uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-<uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
-<uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
-<uses-permission
-    android:name="android.permission.READ_EXTERNAL_STORAGE"
-    android:maxSdkVersion="32" />
-```
-
-## Core (no UI)
+To reopen a saved design, pass `document` and a `resolveAsset` that returns the file behind each id:
 
 ```dart
-import 'package:blob_editor/blob_editor.dart';
-
-final doc = createFromSource('asset_1', 1920, 1080, kind: MediaKind.video, durationMs: 5000);
-validateDocument(doc.toJson());
+BlobEditor(
+  document: saved,
+  resolveAsset: (id) async => XFile.fromData(await download(id)),
+  onExport: onExport,
+)
 ```
 
-- `exportSizes`: `{ chat: 128, thumbnail: 256, full: 1024 }`
-- `paintComposition(..., tMs:)` / `renderFrameImage` for timed preview
-- `renderMaskPng` / `renderExports` — stills + optional mask PNG
+Files that `resolveAsset` returned come back in `payload.assets` under the same ids, so you can skip uploading them again.
 
-## Document sketch
+### Parameters
 
-`version: 2`, snake_case JSON (`scale_x`, `asset_id`, `start_ms`, …). Canvas 1024²; objects carry media `kind` / single `keep` trim / `mask_asset_id` / `outline`.
+| Parameter | Meaning |
+|------|---------|
+| `sourceFile` | Main image, GIF or video, as an `XFile`. |
+| `sourceAsset` | The same as an `ImageProvider`. A network image only gives a still picture; use `sourceFile` for GIFs and videos. |
+| `document` | Saved design. Older versions are upgraded. |
+| `resolveAsset` | Returns the file behind an id. Needed to reopen cutouts and added images. |
+| `prepareAsset` | Runs on files picked in the editor, for example to compress them to your upload limit. |
+| `onExport` | Receives `document`, `assets`, and PNG stills `chat` (128), `thumbnail` (256) and `full` (1024). May return a future; the button stays busy until it completes. |
+| `onCancel` | Shows a back button. |
+| `onDirtyChange` | Called when there are, or are no longer, unsaved edits. |
+| `title`, `exportLabel`, `cancelLabel` | Text in the top bar. |
+| `primary`, `onPrimary`, `secondary`, `onSecondary` | Accent colours. |
+| `themeMode` | `BlobThemeMode.light`, `.dark` or `.system` (default). |
+| `blocky` | `true` for square corners. |
+| `maxDurationMs` | GIF and video limit. Default 10 000. |
 
-## Print layout
+Each entry in `assets` has `id`, `file`, `kind`, `width`, `height` and `role`, which is `primary`, `overlay` or `mask`.
+
+### Showing a failed save
+
+Throw a `BlobEditorException` from `onExport` to show its message in the editor. Any other error shows a general message. The edits stay in both cases.
+
+### Warning about unsaved edits
+
+Keep the value from `onDirtyChange` and use it with `PopScope`:
+
+```dart
+PopScope(
+  canPop: !dirty,
+  onPopInvokedWithResult: (didPop, _) {
+    if (!didPop) askToLeave();
+  },
+  child: BlobEditor(onDirtyChange: (d) => setState(() => dirty = d), /* … */),
+)
+```
+
+[`example/lib/main.dart`](example/lib/main.dart) has a complete version.
+
+### Good to know
+
+- Videos preview without sound. The sound setting applies to the encoded file.
+- On iOS, a playing video shows frames from up to half a second away, so it can look choppy. This is most visible in videos with few key frames. Android plays every frame it has time for. Scrubbing, trimming and exports are exact on both.
+- On Android, pressing Play far from the previous key frame can take a few seconds to start, because the frames between have to be decoded first.
+- A mask covers the whole source image, up to 2048 px on its longest side, and stores the cutout in its alpha channel. The white border is not part of it.
+- Wide spaces show tools, canvas and size previews side by side. Narrow ones keep the canvas in view, with the tools below it.
+
+## Print sheets
 
 ```dart
 PrintLayout(
-  assets: [PrintAssetMeta(id: 's1', label: 'Cat')],
-  resolveAsset: (id) async => /* decode sticker full PNG */,
-  onExport: (PrintExportPayload p) {
-    // p.document.toJson() — PrintDocument v1 (mm page)
-    // p.previewPng — sheet preview; PDF via Node encodePrint
+  assets: const [PrintAssetMeta(id: 's1', label: 'Cat')],
+  resolveAsset: (id) => decodeSticker(id), // a ui.Image, which you dispose
+  onExport: (payload) {
+    // payload.document.toJson() is the sheet, in millimetres.
+    // payload.previewPng is a picture of it.
   },
 )
 ```
 
-Core helpers: `pageA4`, `layoutGrid`, `validatePrintDocument`, `renderPrintPng`.
+For a PDF, run `encodePrint` from `blob-editor/encode` on a server. You can add to `assets` at any time; the layout is kept. `document`, `title`, `trayActions`, `onDirtyChange` and the colour parameters work as they do above.
+
+## Without the widgets
+
+`createFromSource`, `validateDocument`, `collectAssetIds`, `remapAssetIds`, `renderExports` and `renderFrameImage` work on designs directly. For sheets there are `pageA4`, `layoutGrid`, `validatePrintDocument` and `renderPrintPng`.
 
 ## License
 
-MIT
+MIT. The bundled Anton font is under the [SIL Open Font License](assets/fonts/Anton-OFL.txt).

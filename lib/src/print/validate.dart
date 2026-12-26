@@ -71,7 +71,18 @@ PrintItem _item(Map<String, dynamic> o, int index) {
   return PrintItem.fromJson(o);
 }
 
+/// Throws [PrintValidationError] for anything that is not a usable print layout.
 PrintDocument validatePrintDocument(Object? raw) {
+  try {
+    return _validate(raw);
+  } on PrintValidationError {
+    rethrow;
+  } catch (e) {
+    throw PrintValidationError('document is malformed: $e');
+  }
+}
+
+PrintDocument _validate(Object? raw) {
   if (raw is! Map) {
     throw PrintValidationError('document must be an object');
   }
