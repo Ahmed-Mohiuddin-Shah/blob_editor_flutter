@@ -421,6 +421,12 @@ class EditorController extends ChangeNotifier {
   Timer? _ticker;
   bool get playing => _ticker != null;
 
+  /// Runs from the first shown frame, so a slow start does not skip part of the video.
+  final Stopwatch _clock = Stopwatch();
+
+  /// False once this device failed to decode in order; key frames have to do then.
+  bool _decodesInOrder = true;
+
   /// The end of the clip shows its last frame, not nothing.
   double get paintMs {
     final duration = doc?.durationMs ?? 0;
@@ -437,9 +443,13 @@ class EditorController extends ChangeNotifier {
     if (duration <= 0) return;
     if (playheadMs >= duration) playheadMs = 0;
     final from = playheadMs;
-    final clock = Stopwatch()..start();
+    _clock
+      ..stop()
+      ..reset();
+    _decodesInOrder = true;
+    if (assets[primary?.assetId]?.videoPath == null) _clock.start();
     _ticker = Timer.periodic(const Duration(milliseconds: 33), (_) {
-      playheadMs = from + clock.elapsedMilliseconds;
+      playheadMs = from + _clock.elapsedMilliseconds;
       if (playheadMs >= (doc?.durationMs ?? 0)) {
         pause();
         playheadMs = 0;
@@ -494,12 +504,10 @@ class EditorController extends ChangeNotifier {
     }
     _fetching = true;
     final mine = _session;
-    final image = await scrubFrame(
-      asset!.videoPath!,
-      _sourceTime(o, paintMs),
-      accurate: !playing,
-    );
+    final ticker = _ticker;
+    final image = await _videoFrame(asset!.videoPath!, _sourceTime(o, paintMs));
     _fetching = false;
+    if (ticker != null && identical(ticker, _ticker)) _clock.start();
     if (mine != _session || !identical(assets[o.assetId], asset)) {
       image?.dispose();
     } else if (image != null) {
@@ -511,6 +519,17 @@ class EditorController extends ChangeNotifier {
       _again = false;
       unawaited(_showVideoFrame());
     }
+  }
+
+  Future<ui.Image?> _videoFrame(String path, double timeMs) async {
+    if (playing && _decodesInOrder) {
+      try {
+        return await playbackFrame(path, timeMs, start: !_clock.isRunning);
+      } catch (_) {
+        _decodesInOrder = false;
+      }
+    }
+    return scrubFrame(path, timeMs, accurate: !playing);
   }
 
   // ---- output ----

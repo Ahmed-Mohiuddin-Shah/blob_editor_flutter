@@ -1,3 +1,13 @@
+## 0.2.2
+
+Fixed
+
+- Android: videos with few key frames play in the editor. The picture used to stay on the nearest key frame, often the first frame. iOS still shows nearby frames while playing; see the README.
+
+Added
+
+- Demo recordings of video playback and print sheets.
+
 ## 0.2.1
 
 - Demo recordings in the README and on pub.dev. No code changes.

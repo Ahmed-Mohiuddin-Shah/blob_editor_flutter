@@ -269,6 +269,41 @@ Future<ui.Image?> scrubFrame(
   }
 }
 
+/// The frame to show at [timeMs] while playing, or null when it is the one shown already. [start] is
+/// true for the first frame after pressing Play. Throws when this device can't decode in order.
+Future<ui.Image?> playbackFrame(
+  String path,
+  double timeMs, {
+  required bool start,
+}) async {
+  final frame = await _channel.invokeMapMethod<String, Object>('playbackFrame', {
+    'path': path,
+    'maxWidth': _scrubWidth,
+    'timeMs': timeMs,
+    'start': start,
+  });
+  if (frame == null) return null;
+  final buffer =
+      await ui.ImmutableBuffer.fromUint8List(frame['pixels']! as Uint8List);
+  final raw = ui.ImageDescriptor.raw(
+    buffer,
+    width: frame['width']! as int,
+    height: frame['height']! as int,
+    pixelFormat: ui.PixelFormat.rgba8888,
+  );
+  try {
+    final codec = await raw.instantiateCodec();
+    try {
+      return (await codec.getNextFrame()).image;
+    } finally {
+      codec.dispose();
+    }
+  } finally {
+    raw.dispose();
+    buffer.dispose();
+  }
+}
+
 /// Sharp frame for exported stills.
 Future<ui.Image> stillFrame(String path, double timeMs) =>
     _frame(path, timeMs, _stillWidth, accurate: true);

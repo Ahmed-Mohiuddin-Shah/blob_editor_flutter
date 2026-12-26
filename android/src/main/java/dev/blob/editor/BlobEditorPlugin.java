@@ -17,13 +17,17 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Reads video size, length and single frames. Everything touching the retriever runs on one worker. */
+/**
+ * Reads video size, length and frames. Everything touching the retriever or the decoder runs on one
+ * worker.
+ */
 public class BlobEditorPlugin implements FlutterPlugin, MethodCallHandler {
   private MethodChannel channel;
   private final ExecutorService executor = Executors.newSingleThreadExecutor();
   private final Handler main = new Handler(Looper.getMainLooper());
   private MediaMetadataRetriever retriever;
   private String openPath;
+  private FrameDecoder decoder;
 
   @Override
   public void onAttachedToEngine(FlutterPlugin.FlutterPluginBinding binding) {
@@ -38,6 +42,7 @@ public class BlobEditorPlugin implements FlutterPlugin, MethodCallHandler {
         // On the worker, so a frame being read is never pulled from under it.
         executor.execute(
             () -> {
+              releaseDecoder();
               releaseRetriever();
               main.post(() -> result.success(null));
             });
@@ -47,6 +52,9 @@ public class BlobEditorPlugin implements FlutterPlugin, MethodCallHandler {
         return;
       case "posterPng":
         run(call, result, () -> frame(call));
+        return;
+      case "playbackFrame":
+        run(call, result, () -> playbackFrame(call));
         return;
       default:
         result.notImplemented();
@@ -66,6 +74,7 @@ public class BlobEditorPlugin implements FlutterPlugin, MethodCallHandler {
             final Object answer = work.call();
             main.post(() -> result.success(answer));
           } catch (Exception | OutOfMemoryError e) {
+            releaseDecoder();
             releaseRetriever();
             main.post(() -> result.error("video_failed", e.getMessage(), null));
           }
@@ -123,6 +132,50 @@ public class BlobEditorPlugin implements FlutterPlugin, MethodCallHandler {
     return out.toByteArray();
   }
 
+  /** The picture to show while playing, or null when it has not changed since the last call. */
+  private Object playbackFrame(MethodCall call) throws IOException {
+    final String path = call.argument("path");
+    final Number maxWidth = call.argument("maxWidth");
+    final Number timeMs = call.argument("timeMs");
+    final long timeUs = Math.max(0, (long) (timeMs.doubleValue() * 1000));
+    final boolean start = Boolean.TRUE.equals(call.argument("start"));
+    final boolean reused = decoder != null && path.equals(decoder.path);
+    byte[] pixels;
+    try {
+      pixels = openDecoder(path, maxWidth.intValue()).frameAt(timeUs, start);
+    } catch (IOException | RuntimeException e) {
+      if (!reused) {
+        throw e;
+      }
+      // Android takes decoders away from apps in the background; a new one works again.
+      releaseDecoder();
+      pixels = openDecoder(path, maxWidth.intValue()).frameAt(timeUs, start);
+    }
+    if (pixels == null) {
+      return null;
+    }
+    final Map<String, Object> map = new HashMap<>();
+    map.put("width", decoder.width);
+    map.put("height", decoder.height);
+    map.put("pixels", pixels);
+    return map;
+  }
+
+  private FrameDecoder openDecoder(String path, int maxWidth) throws IOException {
+    if (decoder == null || !path.equals(decoder.path)) {
+      releaseDecoder();
+      decoder = new FrameDecoder(path, maxWidth);
+    }
+    return decoder;
+  }
+
+  private void releaseDecoder() {
+    if (decoder != null) {
+      decoder.close();
+      decoder = null;
+    }
+  }
+
   private void openRetriever(String path) {
     if (retriever != null && path.equals(openPath)) {
       return;
@@ -157,7 +210,11 @@ public class BlobEditorPlugin implements FlutterPlugin, MethodCallHandler {
   @Override
   public void onDetachedFromEngine(FlutterPlugin.FlutterPluginBinding binding) {
     channel.setMethodCallHandler(null);
-    executor.execute(this::releaseRetriever);
+    executor.execute(
+        () -> {
+          releaseDecoder();
+          releaseRetriever();
+        });
     executor.shutdown();
   }
 }

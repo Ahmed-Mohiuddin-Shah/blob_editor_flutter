@@ -8,7 +8,11 @@ Designs are saved as JSON (**BLOB Composition v2**, a 1024 × 1024 canvas) that 
 |:---:|:---:|:---:|
 | ![Tapping around a character to cut it out, then adding a white sticker border](https://raw.githubusercontent.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter/068bdbd4366e835a88d2b40dab63c862a379b7de/doc/cutout.gif) | ![Adding text, changing its size and colour, then picking a background colour](https://raw.githubusercontent.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter/068bdbd4366e835a88d2b40dab63c862a379b7de/doc/text.gif) | ![Playing a GIF, then choosing where it starts and ends](https://raw.githubusercontent.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter/068bdbd4366e835a88d2b40dab63c862a379b7de/doc/trim.gif) |
 
-Recorded on an Android phone in BLOB, a sticker app built with this package.
+| Video | Print sheet: arrange | Print sheet: grid |
+|:---:|:---:|:---:|
+| ![Playing a video, moving to another moment, then playing on from there](https://raw.githubusercontent.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter/fded95cdce6d046cbd0499e378a5e0ffc1808e47/doc/video.gif) | ![Placing stickers on an A4 page, then moving, resizing and turning them](https://raw.githubusercontent.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter/fded95cdce6d046cbd0499e378a5e0ffc1808e47/doc/print-arrange.gif) | ![Filling an A4 page with a grid of stickers, then adding a row](https://raw.githubusercontent.com/Ahmed-Mohiuddin-Shah/blob_editor_flutter/fded95cdce6d046cbd0499e378a5e0ffc1808e47/doc/print-grid.gif) |
+
+Recorded on an Android phone. The first three are from BLOB, a sticker app built with this package.
 
 | Platform | Support |
 |----------|---------|
@@ -113,6 +117,8 @@ PopScope(
 ### Good to know
 
 - Videos preview without sound. The sound setting applies to the encoded file.
+- On iOS, a playing video shows frames from up to half a second away, so it can look choppy. This is most visible in videos with few key frames. Android plays every frame it has time for. Scrubbing, trimming and exports are exact on both.
+- On Android, pressing Play far from the previous key frame can take a few seconds to start, because the frames between have to be decoded first.
 - A mask covers the whole source image, up to 2048 px on its longest side, and stores the cutout in its alpha channel. The white border is not part of it.
 - Wide spaces show tools, canvas and size previews side by side. Narrow ones keep the canvas in view, with the tools below it.
 
