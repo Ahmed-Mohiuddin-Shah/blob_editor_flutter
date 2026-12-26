@@ -41,6 +41,7 @@ class LoadedAsset {
     this.delaysMs,
     this.videoPath,
     this.tempPath,
+    this.hasAudio = false,
   });
 
   /// A mask painted in the editor. It becomes a file on export.
@@ -60,6 +61,9 @@ class LoadedAsset {
   final List<int>? delaysMs;
   final String? videoPath;
   final String? tempPath;
+
+  /// Video only. False when the file has no audio track.
+  final bool hasAudio;
 
   void dispose() {
     final frames = this.frames;
@@ -215,23 +219,24 @@ Future<LoadedAsset> _loadVideo(XFile file) async {
       temp = path = await newTempPath('.mp4');
       await file.saveTo(path);
     }
-    final info = (await _channel.invokeMapMethod<String, num>(
+    final info = (await _channel.invokeMapMethod<String, Object>(
       'durationMs',
       {'path': path},
     ))!;
     final image = await _frame(path, 0, _scrubWidth, accurate: true);
-    final width = info['width'] ?? 0;
-    final height = info['height'] ?? 0;
+    final width = (info['width'] as num?) ?? 0;
+    final height = (info['height'] as num?) ?? 0;
     return LoadedAsset._(
       kind: MediaKind.video,
       image: image,
       natural: width > 0 && height > 0
           ? Size(width.toDouble(), height.toDouble())
           : imageSize(image),
-      durationMs: math.max(1, info['durationMs'] ?? 0).toDouble(),
+      durationMs: math.max(1, (info['durationMs'] as num?) ?? 0).toDouble(),
       file: file,
       videoPath: path,
       tempPath: temp,
+      hasAudio: info['hasAudio'] != false,
     );
   } catch (_) {
     if (temp != null) unawaited(deleteTempFile(temp));

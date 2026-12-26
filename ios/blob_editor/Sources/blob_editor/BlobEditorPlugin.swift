@@ -73,6 +73,7 @@ public class BlobEditorPlugin: NSObject, FlutterPlugin {
       "durationMs": seconds.isFinite ? Int((seconds * 1000).rounded()) : 0,
       "width": Int(abs(shown.width).rounded()),
       "height": Int(abs(shown.height).rounded()),
+      "hasAudio": !asset.tracks(withMediaType: .audio).isEmpty,
     ]
   }
 

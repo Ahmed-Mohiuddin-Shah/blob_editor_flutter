@@ -306,7 +306,12 @@ void main() {
       (call) async {
         calls.add(call);
         return switch (call.method) {
-          'durationMs' => {'durationMs': 14000, 'width': 1920, 'height': 1080},
+          'durationMs' => {
+            'durationMs': 14000,
+            'width': 1920,
+            'height': 1080,
+            'hasAudio': true,
+          },
           'posterPng' => frame,
           _ => null,
         };
@@ -333,6 +338,35 @@ void main() {
       expect(pixelAt(px, 30, 512), [0, 255, 0, 255], reason: 'the frame fills the whole width');
       expect(pixelAt(px, 512, 100), [0, 0, 0, 255]);
     });
+    expect(find.bySemanticsLabel('Sound'), findsOneWidget);
+  });
+
+  testWidgets('videos with no audio stay muted and hide Sound', (tester) async {
+    final frame = (await tester.runAsync(() async => (await pngFile(solid(const Size(48, 27), 0xFF00FF00))).readAsBytes()))!;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('blob_editor/video_poster'),
+      (call) async {
+        return switch (call.method) {
+          'durationMs' => {
+            'durationMs': 2000,
+            'width': 640,
+            'height': 360,
+            'hasAudio': false,
+          },
+          'posterPng' => frame,
+          _ => null,
+        };
+      },
+    );
+    final out = <ExportPayload>[];
+    await show(tester, BlobEditor(
+      sourceFile: XFile('/videos/silent.mp4', mimeType: 'video/mp4'),
+      onExport: out.add,
+    ));
+    await settle(tester);
+    expect(find.bySemanticsLabel('Sound'), findsNothing);
+    final p = await export(tester, out);
+    expect(p.document.audio!.muteSource, isTrue);
   });
 
   testWidgets('the border looks equally wide on small and camera-sized photos', (tester) async {

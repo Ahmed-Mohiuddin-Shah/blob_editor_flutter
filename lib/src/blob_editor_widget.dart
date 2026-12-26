@@ -226,7 +226,7 @@ class _BlobEditorState extends State<BlobEditor> {
       _Tool.cutout => _ed.cutoutTarget != null,
       _Tool.text => true,
       _Tool.image || _Tool.background => !video,
-      _Tool.sound => video,
+      _Tool.sound => video && _ed.sourceHasAudio,
     };
   }
 

@@ -91,6 +91,7 @@ public class BlobEditorPlugin implements FlutterPlugin, MethodCallHandler {
     map.put("durationMs", number(MediaMetadataRetriever.METADATA_KEY_DURATION));
     map.put("width", sideways ? height : width);
     map.put("height", sideways ? width : height);
+    map.put("hasAudio", "yes".equals(retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)));
     return map;
   }
 

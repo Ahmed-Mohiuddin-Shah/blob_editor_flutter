@@ -60,7 +60,7 @@ BlobEditor(
 )
 ```
 
-The exported pictures are stills. To get an animated GIF or MP4, send the design to a server and run `blob-editor/encode` from the npm package there.
+The exported pictures are stills. To get an animated GIF or MP4, send the design to a server and run `blob-editor/encode` from the npm package there. Muted video, or a video with no audio track, encodes as GIF. Unmuted video with sound encodes as MP4.
 
 To reopen a saved design, pass `document` and a `resolveAsset` that returns the file behind each id:
 
@@ -117,6 +117,7 @@ PopScope(
 ### Good to know
 
 - Videos preview without sound. The sound setting applies to the encoded file.
+- A video with no audio track stays muted. The Sound tool is hidden.
 - On iOS, a playing video shows frames from up to half a second away, so it can look choppy. This is most visible in videos with few key frames. Android plays every frame it has time for. Scrubbing, trimming and exports are exact on both.
 - On Android, pressing Play far from the previous key frame can take a few seconds to start, because the frames between have to be decoded first.
 - A mask covers the whole source image, up to 2048 px on its longest side, and stores the cutout in its alpha channel. The white border is not part of it.

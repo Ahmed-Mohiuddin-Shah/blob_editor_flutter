@@ -1,3 +1,10 @@
+## 0.3.0
+
+Changed
+
+- A video with no audio track opens muted (`mute_source: true`). The Sound tool is hidden, so it cannot be unmuted.
+- Server encode of a muted or silent video is GIF in chat, thumbnail and full (see `blob-editor` 0.6). Unmuted video with sound stays MP4.
+
 ## 0.2.2
 
 Fixed

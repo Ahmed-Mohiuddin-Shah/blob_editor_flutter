@@ -72,6 +72,12 @@ class EditorController extends ChangeNotifier {
 
   MediaObject? get primary => doc == null ? null : primaryMedia(doc!);
 
+  /// False when the main video has no audio track. Sound cannot be turned back on then.
+  bool get sourceHasAudio {
+    final a = assets[primary?.assetId];
+    return a == null || a.kind != MediaKind.video || a.hasAudio;
+  }
+
   /// The selected image, which is the only kind of object that can be cut out.
   MediaObject? get cutoutTarget => switch (selected) {
         MediaObject(kind: MediaKind.image) && final m => m,
@@ -120,6 +126,10 @@ class EditorController extends ChangeNotifier {
   // ---- opening ----
 
   void _start(CompositionDocument doc, AssetMap loaded) {
+    final primary = primaryMedia(doc);
+    if (primary?.kind == MediaKind.video && loaded[primary!.assetId]?.hasAudio == false) {
+      doc = setMuteSource(doc, true);
+    }
     pause();
     borders.clear();
     for (final a in assets.values) {
